@@ -1,13 +1,13 @@
 package config
 
 type Server struct {
-	Zap    Zap    `mapstructure:"zap" json:"zap" yaml:"zap"`
-	Redis  Redis  `mapstructure:"redis" json:"redis" yaml:"redis"`
-	System System `mapstructure:"system" json:"system" yaml:"system"`
-	Cache  Cache  `mapstructure:"cache" json:"cache" yaml:"cache"`
-	Mysql  Mysql  `mapstructure:"mysql" json:"mysql" yaml:"mysql"`
-	Stb    Stb    `mapstructure:"stb" json:"stb" yaml:"stb"`
-	Epg    Epg    `mapstructure:"epg" json:"epg" yaml:"epg"`
-	OSS    OSS    `mapstructure:"oss" json:"oss" yaml:"oss"`
-	Static Static `mapstructure:"static" json:"static" yaml:"static"`
+	System System `yaml:"system" json:"system"`
+	Stb    Stb    `yaml:"stb" json:"stb"`
+	Epg    Epg    `yaml:"epg" json:"epg"`
+	Static Static `yaml:"static" json:"static"`
+	Log    Log    `yaml:"log" json:"log"`
+}
+
+type Log struct {
+	Level string `yaml:"level" json:"level"`
 }

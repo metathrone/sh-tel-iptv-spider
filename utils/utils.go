@@ -3,18 +3,19 @@ package utils
 import (
 	"crypto/md5"
 	"encoding/hex"
-	"go.uber.org/zap/buffer"
+	"fmt"
 	"math/rand"
+	"net"
 	"strconv"
 	"strings"
 )
 
-// GenerateIP convert ip format
-func GenerateIP(ip string, sep string) (result string) {
-	var ipArr = strings.Split(ip, ".")
+// GenerateIP convert ip format (e.g. 30.1.2.3 -> 030,001,002,003)
+func GenerateIP(ip string, sep string) string {
 	if ip == "" {
-		return
+		return ""
 	}
+	ipArr := strings.Split(ip, ".")
 	for i, s := range ipArr {
 		switch len(s) {
 		case 1:
@@ -23,21 +24,47 @@ func GenerateIP(ip string, sep string) (result string) {
 			ipArr[i] = "0" + s
 		}
 	}
-	result = strings.Join(ipArr, sep)
-	return
+	return strings.Join(ipArr, sep)
 }
 
-// GenerateRandomInt 生成随机数字字符串
-func GenerateRandomInt(length int) (result string) {
-	for i := 0; i < length; i++ {
-		result += strconv.Itoa(rand.Intn(10))
+// GetInterfaceIPv4 动态获取指定网卡（如 eth0.85）的 IPv4 地址，应对 VLAN 85 DHCP 续租变 IP
+func GetInterfaceIPv4(ifaceName string) (string, error) {
+	iface, err := net.InterfaceByName(ifaceName)
+	if err != nil {
+		return "", err
 	}
-	return
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return "", err
+	}
+	for _, addr := range addrs {
+		var ip net.IP
+		switch v := addr.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		}
+		if ip == nil || ip.IsLoopback() {
+			continue
+		}
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String(), nil
+		}
+	}
+	return "", fmt.Errorf("interface %s has no IPv4 address", ifaceName)
+}
+
+func GenerateRandomInt(length int) string {
+	var b strings.Builder
+	b.Grow(length)
+	for i := 0; i < length; i++ {
+		b.WriteString(strconv.Itoa(rand.Intn(10)))
+	}
+	return b.String()
 }
 
 // InsertStrInUserToken 插入特定字符串
-// before "12345678@etv1***14670b274558c229"
-// after  "123456737AE8@etv1***14670b274558c229"
 func InsertStrInUserToken(token string) string {
 	const index = 7
 	const iStr = "37AE"
@@ -47,7 +74,6 @@ func InsertStrInUserToken(token string) string {
 	return token[:index] + iStr + token[index:]
 }
 
-// RemoveStrInUserToken 剔除特定字符串
 func RemoveStrInUserToken(token string) string {
 	const index = 7
 	if len(token) <= index+4 {
@@ -57,12 +83,12 @@ func RemoveStrInUserToken(token string) string {
 }
 
 func CalcMD5KeyForRequest(params ...string) string {
-	hashBuf := buffer.Buffer{}
+	var b strings.Builder
 	for _, param := range params {
 		if param != "" {
-			hashBuf.WriteString(param)
+			b.WriteString(param)
 		}
 	}
-	md5sum := md5.Sum(hashBuf.Bytes())
+	md5sum := md5.Sum([]byte(b.String()))
 	return hex.EncodeToString(md5sum[:])
 }

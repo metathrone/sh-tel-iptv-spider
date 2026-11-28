@@ -3,7 +3,9 @@ package model
 import (
 	"encoding/hex"
 	"encoding/json"
+	"iptv-spider-sh/global"
 	"iptv-spider-sh/utils"
+	"time"
 )
 
 type Authenticator struct {
@@ -23,7 +25,7 @@ func (a *Authenticator) ToJson() []byte {
 }
 
 func (a *Authenticator) FormJson(j []byte) *Authenticator {
-	json.Unmarshal(j, a)
+	_ = json.Unmarshal(j, a)
 	return a
 }
 
@@ -41,6 +43,6 @@ func NewAuthenticator(encryptToken, uid, sn, ip, mac string) Authenticator {
 		IP:           utils.GenerateIP(ip, ","),
 		MAC:          mac,
 		MagicCode:    "CTC",
-		UpdateTime:   "20230301175307", // TODO 变换
+		UpdateTime:   time.Now().In(global.CSTZone).Format("20060102150405"),
 	}
 }

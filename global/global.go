@@ -1,24 +1,20 @@
 package global
 
 import (
-	"github.com/astaxie/beego/cache"
-	"github.com/minio/minio-go/v7"
 	"github.com/robfig/cron/v3"
-	"github.com/spf13/viper"
-	"github.com/tencentyun/cos-go-sdk-v5"
-	"go.uber.org/zap"
-	"golang.org/x/sync/singleflight"
 	"iptv-spider-sh/config"
+	"log/slog"
+	"sync"
+	"time"
 )
 
+// CSTZone 固定东八区时区，避免精简版 OpenWrt 缺少 /usr/share/zoneinfo 导致 LoadLocation 返回 nil 引发 panic 或时区偏移
+var CSTZone = time.FixedZone("CST", 8*3600)
+
 var (
-	ONCE               bool
-	CACHE              cache.Cache
-	COS                *cos.Client
-	MinioClient        *minio.Client
-	VIPER              *viper.Viper
-	CONFIG             *config.Server
-	LOG                *zap.Logger
-	CRON               *cron.Cron
-	ConcurrencyControl = &singleflight.Group{}
+	ONCE   bool
+	CONFIG = &config.Server{}
+	LOG    = slog.Default()
+	CRON   *cron.Cron
+	TaskMu sync.Mutex
 )

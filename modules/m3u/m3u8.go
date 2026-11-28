@@ -1,13 +1,13 @@
 package m3u
 
 import (
+	"bytes"
 	"fmt"
-	"go.uber.org/zap/buffer"
 	"iptv-spider-sh/model"
 )
 
 type Writer struct {
-	buf buffer.Buffer
+	buf bytes.Buffer
 }
 
 func (m *Writer) WriteHeaderWithInfo(xmlUrl string) {
@@ -28,7 +28,7 @@ func (m *Writer) Write(uri string, info model.ChannelInfo, ext model.M3u8Mapping
 }
 
 func (m *Writer) WriteWithCatchup(uri, catchupSource string, info model.ChannelInfo, ext model.M3u8Mapping) {
-	var groups = ext.CustomGroups
+	groups := ext.CustomGroups
 	if groups == "" {
 		groups = ext.AutoGroups
 	}
@@ -55,6 +55,5 @@ func (m *Writer) Strings() string {
 }
 
 func NewWriter() *Writer {
-	m := Writer{}
-	return &m
+	return &Writer{}
 }

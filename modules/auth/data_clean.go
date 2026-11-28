@@ -1,29 +1,25 @@
 package auth
 
 import (
-	"fmt"
-	"github.com/golang-module/carbon"
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/modules/store"
+	"time"
 )
 
-// CleanEPGDetailsData 节目单数据清理
 func CleanEPGDetailsData() {
-	t := carbon.Now().SubDays(8).TimestampMilli()
-	removed := store.Default().CleanEPG(t)
-	global.LOG.Info(fmt.Sprintf("清理 EPGDetails;\t条件 end_time < %d, 移除: %d", t, removed))
+	cutoff := time.Now().AddDate(0, 0, -8).UnixMilli()
+	removed := store.Default().CleanEPG(cutoff)
+	global.LOG.Info("清理过期 EPGDetails", "removed", removed)
 }
 
-// CleanChannelData 频道列表数据清理
 func CleanChannelData() {
-	t := carbon.Now().SubHours(96)
-	removed := store.Default().CleanChannels(t.ToStdTime())
-	global.LOG.Info(fmt.Sprintf("清理 Channel;\t条件 updated_at < %s, 移除: %d", t.ToString(), removed))
+	cutoff := time.Now().Add(-96 * time.Hour)
+	removed := store.Default().CleanChannels(cutoff)
+	global.LOG.Info("清理过期 Channel", "removed", removed)
 }
 
-// CleanChannelInfoData 频道信息数据清理
 func CleanChannelInfoData() {
-	t := carbon.Now().SubHours(48)
-	removed := store.Default().CleanChannelInfos(t.ToStdTime())
-	global.LOG.Info(fmt.Sprintf("清理 ChannelInfo;\t条件 updated_at < %s, 移除: %d", t.ToString(), removed))
+	cutoff := time.Now().Add(-48 * time.Hour)
+	removed := store.Default().CleanChannelInfos(cutoff)
+	global.LOG.Info("清理过期 ChannelInfo", "removed", removed)
 }

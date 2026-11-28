@@ -4,19 +4,18 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"github.com/golang-module/carbon"
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/model"
 	"iptv-spider-sh/modules/m3u"
 	"iptv-spider-sh/modules/store"
-	"iptv-spider-sh/utils"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-const timeFormat = carbon.ShortDateTimeLayout + " -0700"
+const xmltvTimeLayout = "20060102150405 -0700"
 
 func GenerateM3u8(udpxy, scheme, xteve, all string) []byte {
 	m3uWriter := m3u.NewWriter()
@@ -65,14 +64,15 @@ func GenerateTimeShiftM3u8() []byte {
 	return m3uWriter.Bytes()
 }
 
-// GenerateStaticM3u 生成适配 rtp2httpd（支持 FCC 快速换台 + RTSP 回放）的静态 M3U 播放列表
-func GenerateStaticM3u() []byte {
+// GenerateStaticM3u 生成适配 rtp2httpd（支持 FCC 快速换台 + RTSP 回放）的静态 M3U，返回字节流与有效频道数
+func GenerateStaticM3u() ([]byte, int) {
 	st := global.CONFIG.Static
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
 	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
+	written := 0
 	for _, info := range newChanInfo {
 		if !info.IsShow {
 			continue
@@ -92,8 +92,9 @@ func GenerateStaticM3u() []byte {
 			catchupURL = formatRtp2HttpdCatchupURL(st.Rtp2HttpdAddr, channel.TimeShiftURL)
 		}
 		m3uWriter.WriteWithCatchup(liveURL, catchupURL, info, m3u8Mapping)
+		written++
 	}
-	return m3uWriter.Bytes()
+	return m3uWriter.Bytes(), written
 }
 
 func formatRtp2HttpdLiveURL(rtp2httpdAddr, fallbackFcc string, ch model.Channel) string {
@@ -155,15 +156,15 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 	} else if daysAgo > 7 {
 		daysAgo = 7
 	}
-	now := carbon.Now()
+	now := time.Now().In(global.CSTZone)
 	xmlTv := model.XmlTV{
-		Generator: fmt.Sprintf("%s %s", global.CONFIG.Epg.Generator, now.ToDateTimeString()),
+		Generator: fmt.Sprintf("%s %s", global.CONFIG.Epg.Generator, now.Format("2006-01-02 15:04:05")),
 		Source:    global.CONFIG.Epg.Source,
 	}
 
 	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
-	minEndTime := now.SubDays(daysAgo).TimestampMilli()
+	minEndTime := now.AddDate(0, 0, -daysAgo).UnixMilli()
 	for _, info := range newChanInfo {
 		if !info.IsShow {
 			continue
@@ -174,18 +175,13 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 			DisplayName: []model.DisplayName{{Lang: "zh", Value: info.CommName}},
 		})
 		if !info.IsPullEPG {
-			xmlTv.Program = append(xmlTv.Program, &model.Program{
-				Channel: chId,
-				Title:   []*model.Title{{Lang: "zh"}},
-				Desc:    []*model.Desc{{Lang: "zh"}},
-			})
 			continue
 		}
 
 		epgData := store.Default().GetEPG(info.CommName, minEndTime)
 		for _, epg := range epgData {
-			startTime := carbon.CreateFromTimestampMilli(epg.StartTime).Layout(timeFormat)
-			endTime := carbon.CreateFromTimestampMilli(epg.EndTime).Layout(timeFormat)
+			startTime := time.UnixMilli(epg.StartTime).In(global.CSTZone).Format(xmltvTimeLayout)
+			endTime := time.UnixMilli(epg.EndTime).In(global.CSTZone).Format(xmltvTimeLayout)
 			xmlTv.Program = append(xmlTv.Program, &model.Program{
 				Channel: chId,
 				Start:   startTime,
@@ -196,13 +192,16 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 		}
 	}
 
-	epgBytes, err := xml.MarshalIndent(&xmlTv, "", "  ")
+	// 使用紧凑 Marshal（3.5 万条节目单可减少 ~35% 体积与内存占用）
+	epgBytes, err := xml.Marshal(&xmlTv)
 	if err != nil {
-		global.LOG.Error("节目表单生成出错: " + err.Error())
+		global.LOG.Error("节目表单生成出错", "err", err)
 		return nil, errors.New("节目表单生成出错")
 	}
-	epgBytes = append([]byte(model.PrefixHeader+"\n"), epgBytes...)
-	return epgBytes, nil
+	out := make([]byte, 0, len(model.PrefixHeader)+1+len(epgBytes))
+	out = append(out, []byte(model.PrefixHeader+"\n")...)
+	out = append(out, epgBytes...)
+	return out, nil
 }
 
 func atomicWriteFile(path string, data []byte) error {
@@ -216,7 +215,7 @@ func atomicWriteFile(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// ExportStaticFiles 将 iptv.m3u、epg.xml、epg-1d.xml 原子写入本地静态目录（如 /www/iptv）
+// ExportStaticFiles 将 iptv.m3u、epg.xml、epg-1d.xml 原子写入目录；当有效频道数为 0 时拒绝覆盖已有文件
 func ExportStaticFiles() error {
 	st := global.CONFIG.Static
 	if !st.Enable {
@@ -224,16 +223,21 @@ func ExportStaticFiles() error {
 	}
 	outDir := st.OutputDir
 	if outDir == "" {
-		outDir = "/www/iptv"
+		outDir = "/tmp/iptv"
 	}
 	days := st.EpgDays
 	if days <= 0 {
 		days = 7
 	}
 
-	m3uBytes := GenerateStaticM3u()
+	m3uBytes, chCount := GenerateStaticM3u()
+	if chCount == 0 {
+		global.LOG.Warn("有效频道数为 0，跳过覆盖静态文件以保护现有播放列表", "output_dir", outDir)
+		return errors.New("no valid channels to export")
+	}
+
 	if err := atomicWriteFile(filepath.Join(outDir, "iptv.m3u"), m3uBytes); err != nil {
-		global.LOG.Error("写入 iptv.m3u 失败: " + err.Error())
+		global.LOG.Error("写入 iptv.m3u 失败", "err", err)
 		return err
 	}
 
@@ -242,30 +246,18 @@ func ExportStaticFiles() error {
 		return err
 	}
 	if err := atomicWriteFile(filepath.Join(outDir, "epg.xml"), epgBytes); err != nil {
-		global.LOG.Error("写入 epg.xml 失败: " + err.Error())
+		global.LOG.Error("写入 epg.xml 失败", "err", err)
 		return err
 	}
 
-	epg1dBytes, err := GenerateXmlTv(1)
-	if err == nil {
+	if epg1dBytes, err := GenerateXmlTv(1); err == nil {
 		_ = atomicWriteFile(filepath.Join(outDir, "epg-1d.xml"), epg1dBytes)
 	}
 
-	global.LOG.Info(fmt.Sprintf("静态文件导出完成 -> %s (iptv.m3u: %dB, epg.xml: %dB)", outDir, len(m3uBytes), len(epgBytes)))
+	global.LOG.Info("静态文件导出完成",
+		"dir", outDir,
+		"channels", chCount,
+		"m3u_bytes", len(m3uBytes),
+		"epg_bytes", len(epgBytes))
 	return nil
-}
-
-func GenerateAndUploadM3u() {
-	m3uBytes := GenerateStaticM3u()
-	utils.UploadToOSS("/sh/tel-xteve.m3u", m3uBytes)
-}
-
-func GenerateAndUploadXmlTv() {
-	xmlTvBytes, _ := GenerateXmlTv(1)
-	utils.UploadToOSS("/sh/tel-epg.xml", xmlTvBytes)
-}
-
-func GenerateAndUploadXmlTvDays7() {
-	xmlTvBytes, _ := GenerateXmlTv(7)
-	utils.UploadToOSS("/sh/tel-epg-7.xml", xmlTvBytes)
 }

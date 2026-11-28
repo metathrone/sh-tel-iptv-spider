@@ -1,8 +1,8 @@
 package config
 
 type Epg struct {
-	Generator string `mapstructure:"generator" json:"generator" yaml:"generator"`
-	Source    string `mapstructure:"source" json:"source" yaml:"source"`
-	XmlUrl    string `mapstructure:"xml_url" json:"xml_url" yaml:"xml_url"`
-	FetchCron string `mapstructure:"fetch_cron" json:"fetch_cron" yaml:"fetch_cron"`
+	Generator string `yaml:"generator" json:"generator"`
+	Source    string `yaml:"source" json:"source"`
+	XmlUrl    string `yaml:"xml_url" json:"xml_url"`
+	FetchCron string `yaml:"fetch_cron" json:"fetch_cron"`
 }
