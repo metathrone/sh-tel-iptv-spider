@@ -21,7 +21,7 @@ epg:
 
 static:
   enable: true
-  output_dir: '/www/iptv'                     # 静态文件输出目录（OpenWrt uhttpd 默认 /www）
+  output_dir: '/tmp/iptv'                     # 输出到 /tmp 内存盘（0 磨损 ROM；OpenWrt 下用 /www/iptv -> /tmp/iptv 软链供 uhttpd 访问）
   state_file: '/tmp/sh-tel-iptv-spider/state.json' # 运行状态缓存（放 /tmp 防写坏路由器闪存）
   rtp2httpd_addr: '192.168.1.1:5140'          # rtp2httpd 监听地址（留空则输出原始组播/rtsp）
   fcc_addr: '124.75.25.213:7777'              # 兜底 FCC 地址（频道自带 FCC IP/Port 时优先使用频道自带值）
