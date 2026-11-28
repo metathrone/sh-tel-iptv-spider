@@ -1,8 +1,6 @@
 package model
 
 import (
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,27 +8,26 @@ import (
 )
 
 type ChannelInfo struct {
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	DeletedAt     gorm.DeletedAt `gorm:"index"`
-	TsTime        int            `gorm:"comment:TimeShiftTime 时移时间" json:"tsTime"`
-	Code          string         `gorm:"comment:频道代码" json:"code"`
-	AuthCode      string         `gorm:"comment:付费认证代码" json:"authCode"`
-	Name          string         `gorm:"comment:频道名称" json:"name"`
-	ChID          string         `gorm:"comment:频道ID" json:"ID"`
-	MixNo         string         `gorm:"primarykey;comment:用户频道映射" json:"mixNo"`
-	MediaID       string         `gorm:"comment:未知" json:"mediaID"`
-	IsTs          string         `gorm:"comment:是否支持回放" json:"isTs"`
-	IsCharge      string         `gorm:"comment:是否需要付费" json:"isCharge"`
-	IsHD          bool           `gorm:"default:false;comment:是否是高清频道" json:"-"`
-	Is4K          bool           `gorm:"default:false;comment:是否是4K频道" json:"-"`
-	IsPullEPG     bool           `gorm:"default:true;comment:是否拉取节目单" json:"-"`
-	IsShow        bool           `gorm:"default:true;comment:是否展示该节目" json:"-"`
-	CommName      string         `gorm:"comment:通用标题" json:"-"`
-	LastFetchTime time.Time      `gorm:"comment:节目单最后更新时间" json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	TsTime        int       `json:"tsTime"`
+	Code          string    `json:"code"`
+	AuthCode      string    `json:"authCode"`
+	Name          string    `json:"name"`
+	ChID          string    `json:"ID"`
+	MixNo         string    `json:"mixNo"`
+	MediaID       string    `json:"mediaID"`
+	IsTs          string    `json:"isTs"`
+	IsCharge      string    `json:"isCharge"`
+	IsHD          bool      `json:"is_hd"`
+	Is4K          bool      `json:"is_4k"`
+	IsPullEPG     bool      `json:"is_pull_epg"`
+	IsShow        bool      `json:"is_show"`
+	CommName      string    `json:"comm_name"`
+	LastFetchTime time.Time `json:"last_fetch_time"`
 }
 
-func (h *ChannelInfo) processData() {
+func (h *ChannelInfo) ProcessData() {
 	name := strings.ToUpper(h.Name)
 	h.CommName = name
 	if strings.HasSuffix(name, "HD") {
@@ -50,10 +47,7 @@ func (h *ChannelInfo) processData() {
 	}
 }
 
-func (h *ChannelInfo) updateMapping(tx *gorm.DB) {
-	if h.CommName == "" {
-		return
-	}
+func (h *ChannelInfo) AutoGroup() string {
 	var groups []string
 	if strings.Contains(h.CommName, "CCTV") {
 		groups = append(groups, "央视")
@@ -66,32 +60,14 @@ func (h *ChannelInfo) updateMapping(tx *gorm.DB) {
 	} else if strings.Contains(h.Name, "百事通") {
 		groups = append(groups, "百事通")
 	}
-	tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "comm_name"}},
-		DoUpdates: clause.AssignmentColumns([]string{"auto_groups"}),
-	}).Create(&M3u8Mapping{
-		CommName:   h.CommName,
-		AutoGroups: strings.Join(groups, ","),
-	})
-}
-func (h *ChannelInfo) BeforeCreate(tx *gorm.DB) (err error) {
-	h.processData()
-	h.updateMapping(tx)
-	return
+	return strings.Join(groups, ",")
 }
 
-func (h *ChannelInfo) BeforeUpdate(tx *gorm.DB) (err error) {
-	h.processData()
-	h.updateMapping(tx)
-	return
-}
-
-// RemoveDuplicateChannelInfo  ChannelInfo 数组去重
+// RemoveDuplicateChannelInfo ChannelInfo 数组去重
 func RemoveDuplicateChannelInfo(in []ChannelInfo) []ChannelInfo {
 	newMap := make(map[string]ChannelInfo, len(in))
 	for _, child := range in {
 		if ch, ok := newMap[child.CommName]; ok {
-			// 判断能否替换
 			newMap[child.CommName] = check(ch, child)
 			continue
 		}
@@ -101,7 +77,6 @@ func RemoveDuplicateChannelInfo(in []ChannelInfo) []ChannelInfo {
 	for _, v := range newMap {
 		newArr = append(newArr, v)
 	}
-	// sort by mix_no
 	sort.Slice(newArr, func(i, j int) bool {
 		numi, err := strconv.Atoi(newArr[i].MixNo)
 		if err != nil {

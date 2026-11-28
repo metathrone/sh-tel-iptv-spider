@@ -1,21 +1,17 @@
 package model
 
-import (
-	"gorm.io/gorm"
-	"time"
-)
+import "time"
 
 type Channel struct {
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	DeletedAt      gorm.DeletedAt `gorm:"index"`
-	ChannelID      string         `gorm:"comment:频道ID" key:"ChannelID"`
-	UserChannelID  string         `gorm:"primarykey;comment:用户频道ID" key:"UserChannelID"`
-	ChannelURL     string         `gorm:"comment:频道地址" key:"ChannelURL"`
-	TimeShift      string         `gorm:"default:0;comment:回放功能是否开启" key:"TimeShift"`
-	ChannelSDP     string         `gorm:"comment:回放服务器" key:"ChannelSDP"`
-	TimeShiftURL   string         `gorm:"size:256;comment:回放服务URL地址" key:"TimeShiftURL"`
-	ChannelType    string         `gorm:"comment:频道类型" key:"ChannelType"`
-	ChannelFCCPort string         `gorm:"comment:FCC端口" key:"ChannelFCCPort"`
-	ChannelFCCIP   string         `gorm:"comment:FCC IP" key:"ChannelFCCIP"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	ChannelID      string    `json:"channel_id" key:"ChannelID"`
+	UserChannelID  string    `json:"user_channel_id" key:"UserChannelID"`
+	ChannelURL     string    `json:"channel_url" key:"ChannelURL"`
+	TimeShift      string    `json:"time_shift" key:"TimeShift"`
+	ChannelSDP     string    `json:"channel_sdp" key:"ChannelSDP"`
+	TimeShiftURL   string    `json:"time_shift_url" key:"TimeShiftURL"`
+	ChannelType    string    `json:"channel_type" key:"ChannelType"`
+	ChannelFCCPort string    `json:"channel_fcc_port" key:"ChannelFCCPort"`
+	ChannelFCCIP   string    `json:"channel_fcc_ip" key:"ChannelFCCIP"`
 }

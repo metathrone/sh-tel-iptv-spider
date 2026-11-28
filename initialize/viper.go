@@ -13,8 +13,9 @@ func Viper(path ...string) *viper.Viper {
 	var config string
 	if len(path) == 0 {
 		flag.StringVar(&config, "c", "", "choose config file.")
+		flag.BoolVar(&global.ONCE, "once", false, "fetch once, export static files and exit.")
 		flag.Parse()
-		if config == "" { // 优先级: 命令行 > 环境变量 > 默认值
+		if config == "" {
 			if configEnv := os.Getenv("GO_CONFIG"); configEnv == "" {
 				config = "config.yaml"
 				fmt.Printf("您正在使用config的默认值,config的路径为%v\n", config)

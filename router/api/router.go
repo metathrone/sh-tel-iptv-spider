@@ -37,6 +37,8 @@ func InitApiRouters(rg iris.Party) {
 					auth.GenerateAndUploadXmlTv()
 				case "upload-xmltv7":
 					auth.GenerateAndUploadXmlTvDays7()
+				case "export-static":
+					_ = auth.ExportStaticFiles()
 				}
 				return nil, nil
 			})

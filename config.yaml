@@ -1,74 +1,58 @@
 # system configuration
 system:
   env: 'public'
-  addr: '0.0.0.0:8888' # 监听地址
-  db-type: 'mysql'
-  oss-type: 'minio' # 可选值：minio、cos
+  addr: '' # 留空则以纯静态导出模式运行（不启 HTTP 服务，省内存）；如需 API 可设为 '0.0.0.0:8888'
+  db-type: 'static'
+  oss-type: '' # 可选值：minio、cos（留空禁用）
 
 stb:
-  uid: 'xxxxxxxxx@etv1'     # IPTV 用户名
-  mac: 'xx:xx:xx:xx:xx:xx' # 机顶盒Mac地址
-  sn: '000xxxxxxxxxxxxxxx' # 机顶盒SN码
-  ip: '22.77.xx.x' # 专网IP地址
-  type: 'B860A' # 机顶盒型号
-  auth_host: '222.68.208.73:7001' # 认证服务器地址
+  uid: 'xxxxxxxxx@etv1'          # 上海电信 IPTV 账号
+  mac: 'xx:xx:xx:xx:xx:xx'       # 机顶盒 MAC 地址
+  sn: '000xxxxxxxxxxxxxxx'       # 机顶盒 SN 码
+  ip: '30.x.x.x'                 # 路由器 VLAN 85 获取到的专网 IP（或机顶盒专网 IP）
+  type: 'B860A'                  # 机顶盒型号
+  auth_host: '222.68.208.73:7001' # 上海电信认证服务器地址
 
 epg:
-  generator: 'Deny'
-  source: 'Shanghai Telecom Iptv Spider'
-  xml_url: ''
-  fetch_cron: '0 0 8,16,23 * * *'
+  generator: 'sh-tel-iptv-spider-static'
+  source: 'Shanghai Telecom IPTV'
+  xml_url: 'http://192.168.1.1/iptv/epg.xml' # 写入 iptv.m3u 头部的 EPG 订阅地址
+  fetch_cron: '0 0 8,16,23 * * *'            # 每天 8/16/23 点拉取节目单
 
-#oss:
-#  enable: false
-#  upload_cron: '0 20 0,8,16 * * *' # 每天 0，8，16 点 20 分执行
-#  endpoint: 'https://xxxxxxxxxx.cos.ap-shanghai.myqcloud.com'
-#  access-key: 'xxxxxxxxx'
-#  secret-key: 'xxxxxxxxx'
+static:
+  enable: true
+  output_dir: '/www/iptv'                     # 静态文件输出目录（OpenWrt uhttpd 默认 /www）
+  state_file: '/tmp/sh-tel-iptv-spider/state.json' # 运行状态缓存（放 /tmp 防写坏路由器闪存）
+  rtp2httpd_addr: '192.168.1.1:5140'          # rtp2httpd 监听地址（留空则输出原始组播/rtsp）
+  fcc_addr: '124.75.25.213:7777'              # 兜底 FCC 地址（频道自带 FCC IP/Port 时优先使用频道自带值）
+  enable_catchup: true                        # 在 m3u 中自动注入 catchup-source 回放链接
+  epg_days: 7                                 # epg.xml 保留回看天数（1-7）
+  include_all: false                          # true 时包含购物频道
+  generate_cron: '0 15 8,16,23 * * *'         # 定时导出 iptv.m3u / epg.xml / epg-1d.xml
+  once: false                                 # true 或命令行传 -once 时抓取导出一次后立即退出（适合 crontab）
 
 oss:
-  enable: true
-  upload_cron: '0 20 0,8,16 * * *'
-  endpoint: 'xxx.com'
+  enable: false
+  upload_cron: ''
+  endpoint: ''
   use-ssl: false
-  bucket: 'epg'
-  access-key: 'xxxxxxxxx'
-  secret-key: 'xxxxxxxxx'
-
-# redis configuration
-redis:
-  db: 0
-  addr: '10.0.0.10:6379'
-  password: ''
+  bucket: ''
+  access-key: ''
+  secret-key: ''
 
 cache:
-  type: memory    # memory、redis
+  type: memory
   prefix: 'CM'
-  memory_interval: 60        # 使用内存缓存时生效, 内存回收间隔
-  default_timeout: 240       # 默认缓存时间 单位：分钟
+  memory_interval: 60
+  default_timeout: 240
 
-# mysql connect configuration
-mysql:
-  path: '10.0.0.200'
-  config: 'parseTime=True'
-  db-name: 'iptv_spider'
-  username: 'spider'
-  password: 'sh-tel-spider'
-  max-idle-conns: 10
-  max-open-conns: 100
-  log-mode: 'error'
-  log-zap: false
-
-# zap logger configuration
 zap:
   level: 'info'
   format: 'console'
   prefix: '[iptv-spider-sh]'
-  director: 'log'
+  director: '/tmp/sh-tel-iptv-spider/log'
   link-name: 'latest_log'
   show-line: false
   encode-level: 'LowercaseColorLevelEncoder'
   stacktrace-key: 'stacktrace'
-  log-in-console: false
-
-
+  log-in-console: true

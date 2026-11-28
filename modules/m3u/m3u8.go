@@ -11,7 +11,6 @@ type Writer struct {
 }
 
 func (m *Writer) WriteHeaderWithInfo(xmlUrl string) {
-	// http://10.0.0.10:34400/xmltv/xteve.xml
 	if xmlUrl == "" {
 		m.WriteHeader()
 		return
@@ -21,17 +20,29 @@ func (m *Writer) WriteHeaderWithInfo(xmlUrl string) {
 }
 
 func (m *Writer) WriteHeader() {
-	m.buf.WriteString("#EXTM3U \n")
+	m.buf.WriteString("#EXTM3U\n")
 }
 
 func (m *Writer) Write(uri string, info model.ChannelInfo, ext model.M3u8Mapping) {
+	m.WriteWithCatchup(uri, "", info, ext)
+}
+
+func (m *Writer) WriteWithCatchup(uri, catchupSource string, info model.ChannelInfo, ext model.M3u8Mapping) {
 	var groups = ext.CustomGroups
 	if groups == "" {
 		groups = ext.AutoGroups
 	}
 	m.buf.WriteString("\n")
-	m.buf.WriteString(fmt.Sprintf(`#EXTINF:-1 tvg-id="%s" tvg-name="%s" tvg-logo="%s"`, info.MixNo, info.CommName, ext.Logo))
-	m.buf.WriteString(fmt.Sprintf(` group-title="%s"`, groups))
+	m.buf.WriteString(fmt.Sprintf(`#EXTINF:-1 tvg-id="%s" tvg-name="%s"`, info.MixNo, info.CommName))
+	if catchupSource != "" {
+		m.buf.WriteString(fmt.Sprintf(` catchup="default" catchup-source="%s"`, catchupSource))
+	}
+	if ext.Logo != "" {
+		m.buf.WriteString(fmt.Sprintf(` tvg-logo="%s"`, ext.Logo))
+	}
+	if groups != "" {
+		m.buf.WriteString(fmt.Sprintf(` group-title="%s"`, groups))
+	}
 	m.buf.WriteString(fmt.Sprintf(",%s\n%s", info.Name, uri))
 }
 

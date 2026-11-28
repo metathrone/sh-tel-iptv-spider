@@ -1,14 +1,15 @@
 package model
 
-import "gorm.io/gorm"
+import "time"
 
 type AuthInfo struct {
-	gorm.Model
-	UID          string `gorm:"uniqueIndex;comment:用户ID"`
-	UserToken    string `gorm:"comment:用户Token"`
-	JSESSIONID   string `gorm:"comment:BIM EPG 会话ID"`
-	BimAuthInfo  string `gorm:"type:longtext;comment:BIM 认证信息"`
-	EPGHostUrl   string `gorm:"comment:EPG服务器地址"`
-	EPGLoginHost string `gorm:"comment:EPG认证服务器主机"`
-	R4kLoginHost string `gorm:"comment:R4K服务器主机"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	UID          string    `json:"uid"`
+	UserToken    string    `json:"user_token"`
+	JSESSIONID   string    `json:"jsessionid"`
+	BimAuthInfo  string    `json:"bim_auth_info"`
+	EPGHostUrl   string    `json:"epg_host_url"`
+	EPGLoginHost string    `json:"epg_login_host"`
+	R4kLoginHost string    `json:"r4k_login_host"`
 }

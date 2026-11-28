@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/PuerkitoBio/goquery"
 	"go.uber.org/zap"
-	"gorm.io/gorm/clause"
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/model"
 	"iptv-spider-sh/modules/http_client"
@@ -48,11 +47,7 @@ func (c *Client) authSetupOne() *goquery.Document {
 	doc = c.r4kLogAuth(doc)
 	doc = c.ottAuth(doc)
 	channels := c.processChannel(doc)
-	// 频道列表入库
-	global.DB.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "user_channel_id"}},
-		UpdateAll: true,
-	}).Create(&channels)
+	global.STORE.UpsertChannels(channels)
 	c.htmlDocTemp = doc
 	return doc
 }
@@ -67,12 +62,8 @@ func (c *Client) authSetupTwo() (*goquery.Document, error) {
 		return nil, err
 	}
 	c.epgGetPortal()
-	// Cookies 入库
 	global.LOG.Info("认证流程结束, 认证信息入库")
-	global.DB.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "uid"}},
-		UpdateAll: true,
-	}).Create(&c.AuthInfo)
+	global.STORE.SaveAuthInfo(c.AuthInfo)
 	c.updateCookies()
 	return doc, nil
 }
@@ -91,19 +82,20 @@ func (c *Client) HeartBeat() {
 	c.httpClient.Request(uri, "GET", nil)
 }
 
-func (c *Client) fetchAuthInfoFormDB() {
-	global.LOG.Info("从数据库获取 AuthInfo")
-	global.DB.Find(&c.AuthInfo, c.AuthInfo)
-	if c.AuthInfo.ID > 0 {
+func (c *Client) fetchAuthInfoFromStore() {
+	global.LOG.Info("从本地状态获取 AuthInfo")
+	if saved, ok := global.STORE.GetAuthInfo(c.UID); ok && saved.JSESSIONID != "" {
+		c.AuthInfo = saved
 		c.updateCookies()
 		err := c.checkSessionState()
 		if err != nil {
-			global.LOG.Error("从数据库获取 AuthInfo 失败", zap.Any("Msg", err.Error()))
+			global.LOG.Error("校验本地 AuthInfo 失败", zap.Any("Msg", err.Error()))
 			return
 		}
 	} else {
 		err := c.StartAuth()
 		if err != nil {
+			global.LOG.Error("首次认证失败", zap.Any("Msg", err.Error()))
 			return
 		}
 	}
@@ -126,7 +118,6 @@ func (c *Client) updateCookies() {
 }
 
 func NewClient(uid, sn, mac, ip string, options ...ClientOption) (*Client, error) {
-	// 验证参数
 	if !utils.CheckUserID(uid) {
 		return nil, ErrUserID
 	}
@@ -157,7 +148,7 @@ func NewClient(uid, sn, mac, ip string, options ...ClientOption) (*Client, error
 	}
 	c.httpClient = http_client.NewHttpClient(http_client.WithUserAgent(c.userAgent))
 	c.UID = uid
-	c.fetchAuthInfoFormDB()
+	c.fetchAuthInfoFromStore()
 	return c, nil
 }
 

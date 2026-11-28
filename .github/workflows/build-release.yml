@@ -1,0 +1,58 @@
+name: Build Static Binaries & Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sh-tel-iptv-spider-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Tidy modules & run unit tests
+        run: |
+          go mod tidy
+          go test ./...
+
+      - name: Cross-compile static binaries (armv7 / arm64 / amd64)
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o dist/sh-tel-iptv-spider-linux-armv7 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/sh-tel-iptv-spider-linux-arm64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/sh-tel-iptv-spider-linux-amd64 .
+          cp config.yaml dist/config.example.yaml
+          (cd dist && sha256sum * > sha256sums.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release (keep latest only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="static-$(date +%Y%m%d)-r${{ github.run_number }}"
+          gh release create "$TAG" dist/* \
+            --title "sh-tel-iptv-spider Static Edition ${TAG}" \
+            --notes "Zero-MySQL static file edition of sh-tel-iptv-spider (outputs iptv.m3u + epg.xml for rtp2httpd with FCC & RTSP catchup). Targets: linux-armv7 (CM520-79F ipq40xx), linux-arm64, linux-amd64."
+
+          # Delete all older releases and their tags so Releases keeps only the latest build
+          for old_tag in $(gh release list --limit 100 --json tagName -q ".[] | select(.tagName != \"$TAG\") | .tagName"); do
+            gh release delete "$old_tag" --yes --cleanup-tag || true
+          done
