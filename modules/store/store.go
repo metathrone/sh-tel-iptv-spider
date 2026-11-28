@@ -26,6 +26,20 @@ type Store struct {
 	data      snapshot
 }
 
+var defaultStore *Store
+
+func Init(stateFile string) *Store {
+	defaultStore = New(stateFile)
+	return defaultStore
+}
+
+func Default() *Store {
+	if defaultStore == nil {
+		defaultStore = New("")
+	}
+	return defaultStore
+}
+
 func New(stateFile string) *Store {
 	s := &Store{
 		stateFile: stateFile,

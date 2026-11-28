@@ -8,6 +8,7 @@ import (
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/model"
 	"iptv-spider-sh/modules/m3u"
+	"iptv-spider-sh/modules/store"
 	"iptv-spider-sh/utils"
 	"net/url"
 	"os"
@@ -21,17 +22,17 @@ func GenerateM3u8(udpxy, scheme, xteve, all string) []byte {
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
-	channelInfoList := global.STORE.ListChannelInfos()
+	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
 	for _, info := range newChanInfo {
 		if !info.IsShow {
 			continue
 		}
-		channel, _ := global.STORE.GetChannel(info.MixNo)
+		channel, _ := store.Default().GetChannel(info.MixNo)
 		if channel.ChannelURL == "" {
 			continue
 		}
-		m3u8Mapping := global.STORE.GetMapping(info.CommName)
+		m3u8Mapping := store.Default().GetMapping(info.CommName)
 		if all != "true" && (m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物") {
 			continue
 		}
@@ -45,17 +46,17 @@ func GenerateTimeShiftM3u8() []byte {
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
-	channelInfoList := global.STORE.ListChannelInfos()
+	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
 	for _, info := range newChanInfo {
 		if !info.IsShow {
 			continue
 		}
-		channel, _ := global.STORE.GetChannel(info.MixNo)
+		channel, _ := store.Default().GetChannel(info.MixNo)
 		if channel.TimeShiftURL == "" {
 			continue
 		}
-		m3u8Mapping := global.STORE.GetMapping(info.CommName)
+		m3u8Mapping := store.Default().GetMapping(info.CommName)
 		if m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物" {
 			continue
 		}
@@ -70,17 +71,17 @@ func GenerateStaticM3u() []byte {
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
-	channelInfoList := global.STORE.ListChannelInfos()
+	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
 	for _, info := range newChanInfo {
 		if !info.IsShow {
 			continue
 		}
-		channel, _ := global.STORE.GetChannel(info.MixNo)
+		channel, _ := store.Default().GetChannel(info.MixNo)
 		if channel.ChannelURL == "" {
 			continue
 		}
-		m3u8Mapping := global.STORE.GetMapping(info.CommName)
+		m3u8Mapping := store.Default().GetMapping(info.CommName)
 		if !st.IncludeAll && (m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物") {
 			continue
 		}
@@ -160,7 +161,7 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 		Source:    global.CONFIG.Epg.Source,
 	}
 
-	channelInfoList := global.STORE.ListChannelInfos()
+	channelInfoList := store.Default().ListChannelInfos()
 	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
 	minEndTime := now.SubDays(daysAgo).TimestampMilli()
 	for _, info := range newChanInfo {
@@ -181,7 +182,7 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 			continue
 		}
 
-		epgData := global.STORE.GetEPG(info.CommName, minEndTime)
+		epgData := store.Default().GetEPG(info.CommName, minEndTime)
 		for _, epg := range epgData {
 			startTime := carbon.CreateFromTimestampMilli(epg.StartTime).Layout(timeFormat)
 			endTime := carbon.CreateFromTimestampMilli(epg.EndTime).Layout(timeFormat)

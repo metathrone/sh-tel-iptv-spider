@@ -7,6 +7,7 @@ import (
 	"go.uber.org/zap"
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/model"
+	"iptv-spider-sh/modules/store"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ func (c *Client) checkSessionState() error {
 	}
 	c.AuthInfo.UpdatedAt = now.ToStdTime()
 	c.AuthInfo.BimAuthInfo = string(resp.GetRespBytes())
-	global.STORE.SaveAuthInfo(c.AuthInfo)
+	store.Default().SaveAuthInfo(c.AuthInfo)
 	global.LOG.Info("Session OK")
 	return nil
 }
@@ -59,7 +60,7 @@ func (c *Client) FetchChannelList() {
 		return
 	}
 	global.LOG.Info(fmt.Sprintf("FetchChannelList Data Length: %d", len(respJson.Data)))
-	global.STORE.UpsertChannelInfos(respJson.Data)
+	store.Default().UpsertChannelInfos(respJson.Data)
 	global.LOG.Info("频道信息列表更新完成")
 }
 
@@ -75,7 +76,7 @@ func (c *Client) FetchChannelProg() {
 	p := "function/ajax/epg7getChannelByAjax.jsp"
 	uri := fmt.Sprintf("%s/%s", c.EPGHostUrl, p)
 
-	channelInfoList := global.STORE.ListUniqueCommNameChannels()
+	channelInfoList := store.Default().ListUniqueCommNameChannels()
 	now := carbon.Now()
 	for _, ch := range channelInfoList {
 		lft := carbon.FromStdTime(ch.LastFetchTime)
@@ -116,11 +117,11 @@ func (c *Client) FetchChannelProg() {
 			details.CommName = ch.CommName
 			des = append(des, details)
 		}
-		global.STORE.ReplaceEPG(ch.CommName, des)
+		store.Default().ReplaceEPG(ch.CommName, des)
 		global.LOG.Info("GetChannelProg: ",
 			zap.Any("CommName", ch.CommName),
 			zap.Any("Data Length", len(des)))
-		global.STORE.UpdateChannelInfoFetchTime(ch.CommName, time.Now())
+		store.Default().UpdateChannelInfoFetchTime(ch.CommName, time.Now())
 		time.Sleep(time.Millisecond * 500)
 	}
 	global.LOG.Info("更新节目信息列表完成")

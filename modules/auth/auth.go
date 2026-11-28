@@ -9,6 +9,7 @@ import (
 	"iptv-spider-sh/model"
 	"iptv-spider-sh/modules/http_client"
 	"iptv-spider-sh/modules/jsvm"
+	"iptv-spider-sh/modules/store"
 	"iptv-spider-sh/utils"
 	"net/http"
 	"net/url"
@@ -47,7 +48,7 @@ func (c *Client) authSetupOne() *goquery.Document {
 	doc = c.r4kLogAuth(doc)
 	doc = c.ottAuth(doc)
 	channels := c.processChannel(doc)
-	global.STORE.UpsertChannels(channels)
+	store.Default().UpsertChannels(channels)
 	c.htmlDocTemp = doc
 	return doc
 }
@@ -63,7 +64,7 @@ func (c *Client) authSetupTwo() (*goquery.Document, error) {
 	}
 	c.epgGetPortal()
 	global.LOG.Info("认证流程结束, 认证信息入库")
-	global.STORE.SaveAuthInfo(c.AuthInfo)
+	store.Default().SaveAuthInfo(c.AuthInfo)
 	c.updateCookies()
 	return doc, nil
 }
@@ -84,7 +85,7 @@ func (c *Client) HeartBeat() {
 
 func (c *Client) fetchAuthInfoFromStore() {
 	global.LOG.Info("从本地状态获取 AuthInfo")
-	if saved, ok := global.STORE.GetAuthInfo(c.UID); ok && saved.JSESSIONID != "" {
+	if saved, ok := store.Default().GetAuthInfo(c.UID); ok && saved.JSESSIONID != "" {
 		c.AuthInfo = saved
 		c.updateCookies()
 		err := c.checkSessionState()

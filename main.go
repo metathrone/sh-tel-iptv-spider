@@ -24,7 +24,7 @@ func main() {
 	if stateFile == "" {
 		stateFile = "/tmp/sh-tel-iptv-spider/state.json"
 	}
-	global.STORE = store.New(stateFile)
+	store.Init(stateFile)
 
 	ossType := global.CONFIG.System.OSSType
 	if global.CONFIG.OSS.Enable {

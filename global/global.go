@@ -9,11 +9,9 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 	"iptv-spider-sh/config"
-	"iptv-spider-sh/modules/store"
 )
 
 var (
-	STORE              *store.Store
 	ONCE               bool
 	CACHE              cache.Cache
 	COS                *cos.Client
