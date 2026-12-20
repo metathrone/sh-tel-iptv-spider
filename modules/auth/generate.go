@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"iptv-spider-sh/config"
 	"iptv-spider-sh/global"
 	"iptv-spider-sh/model"
 	"iptv-spider-sh/modules/m3u"
@@ -11,32 +14,150 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
 
 const xmltvTimeLayout = "20060102150405 -0700"
 
-func GenerateM3u8(udpxy, scheme, xteve, all string) []byte {
-	m3uWriter := m3u.NewWriter()
-	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
+type exportEntry struct {
+	info    model.ChannelInfo
+	channel model.Channel
+	mapping model.M3u8Mapping
+	group   string
+}
 
+func resolveExportEntries(includeAll, skipCharge bool) []exportEntry {
+	st := global.CONFIG.Static
 	channelInfoList := store.Default().ListChannelInfos()
-	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
-	for _, info := range newChanInfo {
+	deduped := model.RemoveDuplicateChannelInfo(channelInfoList)
+
+	entries := make([]exportEntry, 0, len(deduped))
+	for _, info := range deduped {
 		if !info.IsShow {
+			continue
+		}
+		if skipCharge && info.IsPaidChannel() {
 			continue
 		}
 		channel, _ := store.Default().GetChannel(info.MixNo)
 		if channel.ChannelURL == "" {
 			continue
 		}
-		m3u8Mapping := store.Default().GetMapping(info.CommName)
-		if all != "true" && (m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物") {
+		mapping := store.Default().GetMapping(info.CommName)
+		if mapping.AutoGroups == "" {
+			mapping.AutoGroups = info.AutoGroup()
+		}
+
+		// Apply persistent user overrides from config.yaml (operator sync will never overwrite these)
+		hidden := false
+		if ov, ok := matchChannelOverride(st.Overrides, info); ok {
+			if ov.Hide {
+				hidden = true
+			}
+			if strings.TrimSpace(ov.Name) != "" {
+				info.Name = strings.TrimSpace(ov.Name)
+			}
+			if strings.TrimSpace(ov.Group) != "" {
+				mapping.CustomGroups = strings.TrimSpace(ov.Group)
+			}
+			if strings.TrimSpace(ov.Logo) != "" {
+				mapping.Logo = strings.TrimSpace(ov.Logo)
+			}
+		}
+		if hidden {
 			continue
 		}
-		uri := assemblyUrl(udpxy, scheme, xteve, channel.ChannelURL)
-		m3uWriter.Write(uri, info, m3u8Mapping)
+
+		group := mapping.CustomGroups
+		if group == "" {
+			group = mapping.AutoGroups
+		}
+		if !includeAll && group == "购物" {
+			continue
+		}
+
+		if mapping.Logo == "" && strings.TrimSpace(st.LogoURLTemplate) != "" {
+			mapping.Logo = renderLogoTemplate(st.LogoURLTemplate, info)
+		}
+
+		entries = append(entries, exportEntry{
+			info:    info,
+			channel: channel,
+			mapping: mapping,
+			group:   group,
+		})
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		return model.CompareChannels(entries[i].group, entries[i].info, entries[j].group, entries[j].info, st.GroupOrder)
+	})
+	return entries
+}
+
+func matchChannelOverride(overrides []config.ChannelOverride, info model.ChannelInfo) (config.ChannelOverride, bool) {
+	for _, ov := range overrides {
+		m := strings.TrimSpace(ov.Match)
+		if m == "" {
+			continue
+		}
+		if strings.EqualFold(m, info.MixNo) ||
+			strings.EqualFold(m, info.CommName) ||
+			strings.EqualFold(m, info.Name) {
+			return ov, true
+		}
+	}
+	return config.ChannelOverride{}, false
+}
+
+func renderLogoTemplate(tpl string, info model.ChannelInfo) string {
+	comm := strings.TrimSpace(info.CommName)
+	raw := strings.TrimSpace(info.Name)
+	if comm == "" {
+		comm = raw
+	}
+	r := strings.NewReplacer(
+		"{name}", url.PathEscape(comm),
+		"{raw_name}", url.PathEscape(raw),
+		"{mix_no}", url.PathEscape(strings.TrimSpace(info.MixNo)),
+	)
+	return r.Replace(strings.TrimSpace(tpl))
+}
+
+func resolveCatchupDays(info model.ChannelInfo, maxDays int) int {
+	if maxDays <= 0 {
+		maxDays = 7
+	}
+	if info.TsTime <= 0 {
+		return maxDays
+	}
+	var days int
+	switch {
+	case info.TsTime >= 86400: // seconds (e.g. 604800 = 7 days)
+		days = info.TsTime / 86400
+	case info.TsTime >= 24: // hours (e.g. 168 = 7 days)
+		days = info.TsTime / 24
+	default: // already in days
+		days = info.TsTime
+	}
+	if days < 1 {
+		days = 1
+	}
+	if days > maxDays {
+		days = maxDays
+	}
+	return days
+}
+
+func GenerateM3u8(udpxy, scheme, xteve, all string) []byte {
+	m3uWriter := m3u.NewWriter()
+	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
+
+	entries := resolveExportEntries(all == "true", global.CONFIG.Static.SkipCharge)
+	for _, e := range entries {
+		uri := assemblyUrl(udpxy, scheme, xteve, e.channel.ChannelURL)
+		m3uWriter.Write(uri, e.info, e.mapping)
 	}
 	return m3uWriter.Bytes()
 }
@@ -45,21 +166,12 @@ func GenerateTimeShiftM3u8() []byte {
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
-	channelInfoList := store.Default().ListChannelInfos()
-	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
-	for _, info := range newChanInfo {
-		if !info.IsShow {
+	entries := resolveExportEntries(false, global.CONFIG.Static.SkipCharge)
+	for _, e := range entries {
+		if e.channel.TimeShiftURL == "" || !e.info.SupportsTimeShift() {
 			continue
 		}
-		channel, _ := store.Default().GetChannel(info.MixNo)
-		if channel.TimeShiftURL == "" {
-			continue
-		}
-		m3u8Mapping := store.Default().GetMapping(info.CommName)
-		if m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物" {
-			continue
-		}
-		m3uWriter.Write(channel.TimeShiftURL, info, m3u8Mapping)
+		m3uWriter.Write(e.channel.TimeShiftURL, e.info, e.mapping)
 	}
 	return m3uWriter.Bytes()
 }
@@ -70,31 +182,46 @@ func GenerateStaticM3u() ([]byte, int) {
 	m3uWriter := m3u.NewWriter()
 	m3uWriter.WriteHeaderWithInfo(global.CONFIG.Epg.XmlUrl)
 
-	channelInfoList := store.Default().ListChannelInfos()
-	newChanInfo := model.RemoveDuplicateChannelInfo(channelInfoList)
-	written := 0
-	for _, info := range newChanInfo {
-		if !info.IsShow {
-			continue
-		}
-		channel, _ := store.Default().GetChannel(info.MixNo)
-		if channel.ChannelURL == "" {
-			continue
-		}
-		m3u8Mapping := store.Default().GetMapping(info.CommName)
-		if !st.IncludeAll && (m3u8Mapping.AutoGroups == "购物" || m3u8Mapping.CustomGroups == "购物") {
-			continue
-		}
-
-		liveURL := formatRtp2HttpdLiveURL(st.Rtp2HttpdAddr, st.FccAddr, channel)
+	entries := resolveExportEntries(st.IncludeAll, st.SkipCharge)
+	for _, e := range entries {
+		liveURL := formatRtp2HttpdLiveURL(st.Rtp2HttpdAddr, st.FccAddr, e.channel)
 		catchupURL := ""
-		if st.EnableCatchup && channel.TimeShiftURL != "" {
-			catchupURL = formatRtp2HttpdCatchupURL(st.Rtp2HttpdAddr, channel.TimeShiftURL)
+		catchupDays := 0
+		if st.EnableCatchup && e.info.SupportsTimeShift() && e.channel.TimeShiftURL != "" {
+			catchupURL = formatRtp2HttpdCatchupURL(st.Rtp2HttpdAddr, e.channel.TimeShiftURL)
+			if catchupURL != "" {
+				catchupDays = resolveCatchupDays(e.info, st.EpgDays)
+			}
 		}
-		m3uWriter.WriteWithCatchup(liveURL, catchupURL, info, m3u8Mapping)
-		written++
+		m3uWriter.WriteWithCatchupDays(liveURL, catchupURL, catchupDays, e.info, e.mapping)
 	}
-	return m3uWriter.Bytes(), written
+	return m3uWriter.Bytes(), len(entries)
+}
+
+// GenerateStaticTxt 生成兼容 TVBox / 电视壳子的 TXT 直播源（分组,#genre# 格式）
+func GenerateStaticTxt() ([]byte, int) {
+	st := global.CONFIG.Static
+	entries := resolveExportEntries(st.IncludeAll, st.SkipCharge)
+
+	var buf bytes.Buffer
+	lastGroup := ""
+	for _, e := range entries {
+		grp := e.group
+		if grp == "" {
+			grp = "其它"
+		}
+		if grp != lastGroup {
+			if buf.Len() > 0 {
+				buf.WriteString("\n")
+			}
+			buf.WriteString(fmt.Sprintf("%s,#genre#\n", strings.ReplaceAll(grp, ",", " ")))
+			lastGroup = grp
+		}
+		liveURL := formatRtp2HttpdLiveURL(st.Rtp2HttpdAddr, st.FccAddr, e.channel)
+		title := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(e.info.Name, ",", " "), "\r", " "), "\n", " "))
+		buf.WriteString(fmt.Sprintf("%s,%s\n", title, liveURL))
+	}
+	return buf.Bytes(), len(entries)
 }
 
 func formatRtp2HttpdLiveURL(rtp2httpdAddr, fallbackFcc string, ch model.Channel) string {
@@ -204,6 +331,22 @@ func GenerateXmlTv(daysAgo int) ([]byte, error) {
 	return out, nil
 }
 
+func gzipBytes(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(data); err != nil {
+		_ = zw.Close()
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func atomicWriteFile(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -215,7 +358,8 @@ func atomicWriteFile(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// ExportStaticFiles 将 iptv.m3u、epg.xml、epg-1d.xml 原子写入目录；当有效频道数为 0 时拒绝覆盖已有文件
+// ExportStaticFiles 将 iptv.m3u、iptv.txt、epg.xml(.gz)、epg-1d.xml(.gz) 原子写入目录；
+// 当有效频道数为 0 时拒绝覆盖已有文件以防空数据破坏现有播放列表。
 func ExportStaticFiles() error {
 	st := global.CONFIG.Static
 	if !st.Enable {
@@ -241,6 +385,13 @@ func ExportStaticFiles() error {
 		return err
 	}
 
+	if st.ExportTxt {
+		txtBytes, _ := GenerateStaticTxt()
+		if err := atomicWriteFile(filepath.Join(outDir, "iptv.txt"), txtBytes); err != nil {
+			global.LOG.Warn("写入 iptv.txt 失败", "err", err)
+		}
+	}
+
 	epgBytes, err := GenerateXmlTv(days)
 	if err != nil {
 		return err
@@ -250,14 +401,28 @@ func ExportStaticFiles() error {
 		return err
 	}
 
+	var epgGzLen int
+	if st.ShouldExportGzip() {
+		if gz, gzErr := gzipBytes(epgBytes); gzErr == nil {
+			epgGzLen = len(gz)
+			_ = atomicWriteFile(filepath.Join(outDir, "epg.xml.gz"), gz)
+		}
+	}
+
 	if epg1dBytes, err := GenerateXmlTv(1); err == nil {
 		_ = atomicWriteFile(filepath.Join(outDir, "epg-1d.xml"), epg1dBytes)
+		if st.ShouldExportGzip() {
+			if gz1d, gzErr := gzipBytes(epg1dBytes); gzErr == nil {
+				_ = atomicWriteFile(filepath.Join(outDir, "epg-1d.xml.gz"), gz1d)
+			}
+		}
 	}
 
 	global.LOG.Info("静态文件导出完成",
 		"dir", outDir,
 		"channels", chCount,
 		"m3u_bytes", len(m3uBytes),
-		"epg_bytes", len(epgBytes))
+		"epg_bytes", len(epgBytes),
+		"epg_gz_bytes", epgGzLen)
 	return nil
 }

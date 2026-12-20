@@ -15,20 +15,31 @@ stb:
 epg:
   generator: 'sh-tel-iptv-spider-slim'
   source: 'Shanghai Telecom IPTV'
-  xml_url: 'http://192.168.1.1/iptv/epg.xml' # 写入 iptv.m3u 头部的 EPG 地址（改成你的路由器 LAN IP）
-  fetch_cron: '0 0 8,16,23 * * *'            # 每天 8/16/23 点更新节目单
+  xml_url: 'http://192.168.1.1/iptv/epg.xml.gz' # 写入 iptv.m3u 头部的 EPG 地址（支持 epg.xml.gz 或 epg.xml）
+  fetch_cron: '0 0 8,16,23 * * *'               # 每天 8/16/23 点更新节目单
 
 static:
   enable: true
-  output_dir: '/tmp/iptv'                     # 输出到 /tmp 内存盘（0 磨损 ROM；OpenWrt 自动软链 /www/iptv -> /tmp/iptv）
-  state_file: '/tmp/sh-tel-iptv-spider/state.json' # 会话与节目状态缓存（存 /tmp 内存盘）
-  rtp2httpd_addr: '192.168.1.1:5140'          # rtp2httpd 地址（留空输出原始组播/rtsp 地址）
-  fcc_addr: '124.75.25.213:7777'              # 兜底 FCC 地址（优先自动使用频道自带 ChannelFCCIP:ChannelFCCPort）
-  enable_catchup: true                        # 自动注入 catchup-source RTSP 回放链接
-  epg_days: 7                                 # epg.xml 保留回看天数（1-7）
-  include_all: false                          # true 时包含购物频道
-  generate_cron: '0 15 8,16,23 * * *'         # 定时导出 iptv.m3u / epg.xml / epg-1d.xml
-  once: false                                 # true 或命令行传 -once 时抓取导出一次后立即退出（适合 crontab）
+  output_dir: '/tmp/iptv'                          # 输出到 /tmp 内存盘（0 磨损 ROM；OpenWrt 自动软链 /www/iptv -> /tmp/iptv）
+  state_file: '/tmp/sh-tel-iptv-spider/state.json' # 状态缓存（自动分离出 state.epg.json 存放大体积节目单）
+  rtp2httpd_addr: '192.168.1.1:5140'               # rtp2httpd 地址（留空输出原始组播/rtsp 地址）
+  fcc_addr: '124.75.25.213:7777'                   # 兜底 FCC 地址（优先自动使用频道自带 ChannelFCCIP:ChannelFCCPort）
+  enable_catchup: true                             # 自动注入 catchup-source 与 catchup-days 回放属性
+  epg_days: 7                                      # epg.xml / epg.xml.gz 保留回看天数（1-7）
+  include_all: false                               # true 时包含购物频道
+  skip_charge: false                               # true 时过滤运营商标记为付费的频道 (isCharge=1)
+  logo_url_template: ''                            # 台标模板（零二进制体积开销），支持 {name} / {raw_name} / {mix_no}，如 'https://iptv.home.rushia.eu.org/logos/{name}.png'
+  export_gzip: true                                # 同步输出 epg.xml.gz 与 epg-1d.xml.gz（体积压缩 ~85-90%）
+  export_txt: true                                 # 同步输出 iptv.txt（分组,#genre# 格式，兼容 TVBox 等壳子）
+  # group_order: ['4K', '央视', '卫视', '上海本地', '体育纪实', '影视剧场', '少儿动漫', '百事通', '空中课堂', '其它']
+  # overrides:                                     # 自定义频道覆盖层（按 MixNo / CommName / 原始名匹配，运营商同步不覆盖）
+  #   - match: 'CCTV-1'
+  #     name: 'CCTV-1 综合'
+  #     group: '央视'
+  #   - match: '东方购物'
+  #     hide: true
+  generate_cron: '0 15 8,16,23 * * *'              # 定时导出 iptv.m3u / iptv.txt / epg.xml(.gz)
+  once: false                                      # true 或命令行传 -once 时抓取、清理并导出一次后立即退出（适合 crontab）
 
 log:
   level: 'info' # debug / info / warn / error

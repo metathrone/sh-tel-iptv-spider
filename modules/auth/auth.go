@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 var (
@@ -127,17 +128,18 @@ func (c *Client) HeartBeat() {
 	c.httpClient.Request(uri, "GET", nil)
 }
 
-func (c *Client) fetchAuthInfoFromStore() {
+// EnsureAuth avoids redundant full portal logins when cached session and channel stream URLs are still fresh.
+func (c *Client) EnsureAuth(channelMaxAge time.Duration) error {
+	if !store.Default().HasFreshChannels(channelMaxAge) {
+		return c.StartAuth()
+	}
+	return c.checkSessionState()
+}
+
+func (c *Client) loadAuthInfoFromStore() {
 	if saved, ok := store.Default().GetAuthInfo(c.UID); ok && saved.JSESSIONID != "" && saved.EPGHostUrl != "" {
 		c.AuthInfo = saved
 		c.updateCookies()
-		if err := c.checkSessionState(); err != nil {
-			global.LOG.Warn("恢复会话校验未通过，将在下次任务重试", "err", err)
-		}
-		return
-	}
-	if err := c.StartAuth(); err != nil {
-		global.LOG.Warn("启动时首次认证未完成，将在定时任务重试", "err", err)
 	}
 }
 
@@ -202,7 +204,7 @@ func NewClient(uid, sn, mac, ip string, options ...ClientOption) (*Client, error
 	}
 	c.httpClient = http_client.NewHttpClient(httpOpts...)
 	c.UID = c.userID
-	c.fetchAuthInfoFromStore()
+	c.loadAuthInfoFromStore()
 	return c, nil
 }
 

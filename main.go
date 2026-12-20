@@ -120,11 +120,15 @@ func main() {
 func runFullSync(c *auth.Client) {
 	global.TaskMu.Lock()
 	defer global.TaskMu.Unlock()
-	if err := c.StartAuth(); err != nil {
+	if err := c.EnsureAuth(12 * time.Hour); err != nil {
 		global.LOG.Warn("刷新频道流地址认证失败，尝试复用缓存会话", "err", err)
 	}
 	c.FetchChannelList()
 	c.FetchChannelProg()
+	// 同时服务 -once 与首次启动，避免长期 crontab -once 运行导致 state/epg 缓存无限膨胀
+	auth.CleanEPGDetailsData()
+	auth.CleanChannelInfoData()
+	auth.CleanChannelData()
 	_ = auth.ExportStaticFiles()
 }
 

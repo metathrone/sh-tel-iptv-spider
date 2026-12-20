@@ -19,10 +19,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.24"
 
@@ -50,7 +50,7 @@ jobs:
           TAG="static-$(date +%Y%m%d)-r${{ github.run_number }}"
           gh release create "$TAG" dist/* \
             --title "sh-tel-iptv-spider Static Edition ${TAG}" \
-            --notes "Zero-MySQL static file edition of sh-tel-iptv-spider (outputs iptv.m3u + epg.xml for rtp2httpd with FCC & RTSP catchup). Targets: linux-armv7 (CM520-79F ipq40xx), linux-arm64, linux-amd64."
+            --notes "Zero-MySQL static file edition of sh-tel-iptv-spider (outputs iptv.m3u, iptv.txt, epg.xml, epg.xml.gz for rtp2httpd with FCC & RTSP catchup, canonical deduplication, natural sorting, overrides, logo templates, split/batched state persistence). Targets: linux-armv7 (CM520-79F ipq40xx), linux-arm64, linux-amd64."
 
           # Delete all older releases and their tags so Releases keeps only the latest build
           for old_tag in $(gh release list --limit 100 --json tagName -q ".[] | select(.tagName != \"$TAG\") | .tagName"); do

@@ -7,23 +7,35 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
-type snapshot struct {
+type stateSnapshot struct {
 	AuthInfos    map[string]model.AuthInfo     `json:"auth_infos"`
 	Channels     map[string]model.Channel      `json:"channels"`
 	ChannelInfos map[string]model.ChannelInfo  `json:"channel_infos"`
 	Mappings     map[string]model.M3u8Mapping  `json:"mappings"`
-	EPGDetails   map[string][]model.EPGDetails `json:"epg_details"`
+	// LegacyEPGDetails preserves backward-compatible reads from older single-file state.json.
+	LegacyEPGDetails map[string][]model.EPGDetails `json:"epg_details,omitempty"`
 }
 
-// Store is a pure-Go, zero-CGO in-memory store with optional atomic JSON persistence.
+type epgSnapshot struct {
+	EPGDetails map[string][]model.EPGDetails `json:"epg_details"`
+}
+
+// Store is a pure-Go, zero-CGO in-memory store with split atomic JSON persistence
+// (lightweight state.json for auth/channels + dedicated epg.json for bulk programme data).
 type Store struct {
-	mu        sync.RWMutex
-	stateFile string
-	data      snapshot
+	mu           sync.RWMutex
+	stateFile    string
+	epgFile      string
+	authInfos    map[string]model.AuthInfo
+	channels     map[string]model.Channel
+	channelInfos map[string]model.ChannelInfo
+	mappings     map[string]model.M3u8Mapping
+	epgDetails   map[string][]model.EPGDetails
 }
 
 var defaultStore *Store
@@ -40,16 +52,27 @@ func Default() *Store {
 	return defaultStore
 }
 
+func deriveEPGFile(stateFile string) string {
+	if stateFile == "" {
+		return ""
+	}
+	ext := filepath.Ext(stateFile)
+	base := strings.TrimSuffix(stateFile, ext)
+	if base == "" {
+		return stateFile + ".epg.json"
+	}
+	return base + ".epg.json"
+}
+
 func New(stateFile string) *Store {
 	s := &Store{
-		stateFile: stateFile,
-		data: snapshot{
-			AuthInfos:    make(map[string]model.AuthInfo),
-			Channels:     make(map[string]model.Channel),
-			ChannelInfos: make(map[string]model.ChannelInfo),
-			Mappings:     make(map[string]model.M3u8Mapping),
-			EPGDetails:   make(map[string][]model.EPGDetails),
-		},
+		stateFile:    stateFile,
+		epgFile:      deriveEPGFile(stateFile),
+		authInfos:    make(map[string]model.AuthInfo),
+		channels:     make(map[string]model.Channel),
+		channelInfos: make(map[string]model.ChannelInfo),
+		mappings:     make(map[string]model.M3u8Mapping),
+		epgDetails:   make(map[string][]model.EPGDetails),
 	}
 	if stateFile != "" {
 		_ = s.load()
@@ -58,55 +81,84 @@ func New(stateFile string) *Store {
 }
 
 func (s *Store) load() error {
-	raw, err := os.ReadFile(s.stateFile)
-	if err != nil {
-		return err
+	if raw, err := os.ReadFile(s.stateFile); err == nil {
+		var snap stateSnapshot
+		if err := json.Unmarshal(raw, &snap); err == nil {
+			if snap.AuthInfos != nil {
+				s.authInfos = snap.AuthInfos
+			}
+			if snap.Channels != nil {
+				s.channels = snap.Channels
+			}
+			if snap.ChannelInfos != nil {
+				s.channelInfos = snap.ChannelInfos
+			}
+			if snap.Mappings != nil {
+				s.mappings = snap.Mappings
+			}
+			if snap.LegacyEPGDetails != nil {
+				s.epgDetails = snap.LegacyEPGDetails
+			}
+		}
 	}
-	var snap snapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return err
+	if s.epgFile != "" {
+		if raw, err := os.ReadFile(s.epgFile); err == nil {
+			var snap epgSnapshot
+			if err := json.Unmarshal(raw, &snap); err == nil && snap.EPGDetails != nil {
+				s.epgDetails = snap.EPGDetails
+			}
+		}
 	}
-	if snap.AuthInfos == nil {
-		snap.AuthInfos = make(map[string]model.AuthInfo)
-	}
-	if snap.Channels == nil {
-		snap.Channels = make(map[string]model.Channel)
-	}
-	if snap.ChannelInfos == nil {
-		snap.ChannelInfos = make(map[string]model.ChannelInfo)
-	}
-	if snap.Mappings == nil {
-		snap.Mappings = make(map[string]model.M3u8Mapping)
-	}
-	if snap.EPGDetails == nil {
-		snap.EPGDetails = make(map[string][]model.EPGDetails)
-	}
-	s.data = snap
 	return nil
 }
 
-func (s *Store) saveLocked() error {
-	if s.stateFile == "" {
+func writeJSONAtomic(path string, v any) error {
+	if path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.stateFile), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(s.data)
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp := s.stateFile + ".tmp"
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.stateFile)
+	return os.Rename(tmp, path)
+}
+
+func (s *Store) saveStateLocked() error {
+	return writeJSONAtomic(s.stateFile, stateSnapshot{
+		AuthInfos:    s.authInfos,
+		Channels:     s.channels,
+		ChannelInfos: s.channelInfos,
+		Mappings:     s.mappings,
+	})
+}
+
+func (s *Store) saveEPGLocked() error {
+	return writeJSONAtomic(s.epgFile, epgSnapshot{
+		EPGDetails: s.epgDetails,
+	})
+}
+
+// SaveAll atomically persists both state.json and epg.json in a single pass.
+func (s *Store) SaveAll() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.saveStateLocked(); err != nil {
+		return err
+	}
+	return s.saveEPGLocked()
 }
 
 func (s *Store) GetAuthInfo(uid string) (model.AuthInfo, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	info, ok := s.data.AuthInfos[uid]
+	info, ok := s.authInfos[uid]
 	return info, ok
 }
 
@@ -118,8 +170,8 @@ func (s *Store) SaveAuthInfo(info model.AuthInfo) {
 		info.CreatedAt = now
 	}
 	info.UpdatedAt = now
-	s.data.AuthInfos[info.UID] = info
-	_ = s.saveLocked()
+	s.authInfos[info.UID] = info
+	_ = s.saveStateLocked()
 }
 
 func (s *Store) UpsertChannels(channels []model.Channel) {
@@ -130,22 +182,38 @@ func (s *Store) UpsertChannels(channels []model.Channel) {
 		if ch.UserChannelID == "" {
 			continue
 		}
-		if existing, ok := s.data.Channels[ch.UserChannelID]; ok {
+		if existing, ok := s.channels[ch.UserChannelID]; ok {
 			ch.CreatedAt = existing.CreatedAt
 		} else {
 			ch.CreatedAt = now
 		}
 		ch.UpdatedAt = now
-		s.data.Channels[ch.UserChannelID] = ch
+		s.channels[ch.UserChannelID] = ch
 	}
-	_ = s.saveLocked()
+	_ = s.saveStateLocked()
 }
 
 func (s *Store) GetChannel(userChannelID string) (model.Channel, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ch, ok := s.data.Channels[userChannelID]
+	ch, ok := s.channels[userChannelID]
 	return ch, ok
+}
+
+// HasFreshChannels reports whether cached multicast/FCC channel streams exist and were refreshed within maxAge.
+func (s *Store) HasFreshChannels(maxAge time.Duration) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.channels) == 0 {
+		return false
+	}
+	var latest time.Time
+	for _, ch := range s.channels {
+		if ch.UpdatedAt.After(latest) {
+			latest = ch.UpdatedAt
+		}
+	}
+	return !latest.IsZero() && time.Since(latest) < maxAge
 }
 
 func (s *Store) UpsertChannelInfos(infos []model.ChannelInfo) {
@@ -157,7 +225,7 @@ func (s *Store) UpsertChannelInfos(infos []model.ChannelInfo) {
 			continue
 		}
 		info.ProcessData()
-		if existing, ok := s.data.ChannelInfos[info.MixNo]; ok {
+		if existing, ok := s.channelInfos[info.MixNo]; ok {
 			info.CreatedAt = existing.CreatedAt
 			info.IsShow = existing.IsShow
 			info.IsPullEPG = existing.IsPullEPG
@@ -168,23 +236,23 @@ func (s *Store) UpsertChannelInfos(infos []model.ChannelInfo) {
 			info.IsPullEPG = true
 		}
 		info.UpdatedAt = now
-		s.data.ChannelInfos[info.MixNo] = info
+		s.channelInfos[info.MixNo] = info
 
 		if info.CommName != "" {
-			m := s.data.Mappings[info.CommName]
+			m := s.mappings[info.CommName]
 			m.CommName = info.CommName
 			m.AutoGroups = info.AutoGroup()
-			s.data.Mappings[info.CommName] = m
+			s.mappings[info.CommName] = m
 		}
 	}
-	_ = s.saveLocked()
+	_ = s.saveStateLocked()
 }
 
 func (s *Store) ListChannelInfos() []model.ChannelInfo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	res := make([]model.ChannelInfo, 0, len(s.data.ChannelInfos))
-	for _, v := range s.data.ChannelInfos {
+	res := make([]model.ChannelInfo, 0, len(s.channelInfos))
+	for _, v := range s.channelInfos {
 		res = append(res, v)
 	}
 	sort.Slice(res, func(i, j int) bool {
@@ -199,20 +267,21 @@ func (s *Store) ListChannelInfos() []model.ChannelInfo {
 }
 
 func (s *Store) ListUniqueCommNameChannels() []model.ChannelInfo {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	seen := make(map[string]model.ChannelInfo)
-	for _, v := range s.data.ChannelInfos {
+	infos := s.ListChannelInfos()
+	seen := make(map[string]model.ChannelInfo, len(infos))
+	order := make([]string, 0, len(infos))
+	for _, v := range infos {
 		if v.CommName == "" {
 			continue
 		}
 		if _, ok := seen[v.CommName]; !ok {
 			seen[v.CommName] = v
+			order = append(order, v.CommName)
 		}
 	}
-	res := make([]model.ChannelInfo, 0, len(seen))
-	for _, v := range seen {
-		res = append(res, v)
+	res := make([]model.ChannelInfo, 0, len(order))
+	for _, k := range order {
+		res = append(res, seen[k])
 	}
 	return res
 }
@@ -220,37 +289,55 @@ func (s *Store) ListUniqueCommNameChannels() []model.ChannelInfo {
 func (s *Store) UpdateChannelInfoFetchTime(commName string, t time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for k, v := range s.data.ChannelInfos {
+	for k, v := range s.channelInfos {
 		if v.CommName == commName {
 			v.LastFetchTime = t
-			s.data.ChannelInfos[k] = v
+			s.channelInfos[k] = v
 		}
 	}
-	_ = s.saveLocked()
+	_ = s.saveStateLocked()
 }
 
 func (s *Store) GetMapping(commName string) model.M3u8Mapping {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data.Mappings[commName]
+	return s.mappings[commName]
 }
 
 func (s *Store) ReplaceEPG(commName string, details []model.EPGDetails) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.replaceEPGMemoryLocked(commName, details)
+	_ = s.saveEPGLocked()
+}
+
+// ReplaceEPGBatch updates a channel's EPG and LastFetchTime in memory without writing to disk.
+// Call SaveAll() once after finishing the EPG crawl loop to avoid O(N) full JSON re-serialization.
+func (s *Store) ReplaceEPGBatch(commName string, details []model.EPGDetails, fetchTime time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.replaceEPGMemoryLocked(commName, details)
+	for k, v := range s.channelInfos {
+		if v.CommName == commName {
+			v.LastFetchTime = fetchTime
+			s.channelInfos[k] = v
+		}
+	}
+}
+
+func (s *Store) replaceEPGMemoryLocked(commName string, details []model.EPGDetails) {
 	copied := make([]model.EPGDetails, len(details))
 	copy(copied, details)
 	sort.Slice(copied, func(i, j int) bool {
 		return copied[i].StartTime < copied[j].StartTime
 	})
-	s.data.EPGDetails[commName] = copied
-	_ = s.saveLocked()
+	s.epgDetails[commName] = copied
 }
 
 func (s *Store) GetEPG(commName string, minEndTime int64) []model.EPGDetails {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	all := s.data.EPGDetails[commName]
+	all := s.epgDetails[commName]
 	var res []model.EPGDetails
 	for _, item := range all {
 		if item.EndTime > minEndTime {
@@ -267,7 +354,7 @@ func (s *Store) CleanEPG(beforeEndTime int64) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := 0
-	for commName, items := range s.data.EPGDetails {
+	for commName, items := range s.epgDetails {
 		var kept []model.EPGDetails
 		for _, item := range items {
 			if item.EndTime < beforeEndTime {
@@ -277,13 +364,13 @@ func (s *Store) CleanEPG(beforeEndTime int64) int {
 			}
 		}
 		if len(kept) == 0 {
-			delete(s.data.EPGDetails, commName)
+			delete(s.epgDetails, commName)
 		} else {
-			s.data.EPGDetails[commName] = kept
+			s.epgDetails[commName] = kept
 		}
 	}
 	if removed > 0 {
-		_ = s.saveLocked()
+		_ = s.saveEPGLocked()
 	}
 	return removed
 }
@@ -292,14 +379,14 @@ func (s *Store) CleanChannels(beforeUpdatedAt time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := 0
-	for k, v := range s.data.Channels {
+	for k, v := range s.channels {
 		if v.UpdatedAt.Before(beforeUpdatedAt) {
-			delete(s.data.Channels, k)
+			delete(s.channels, k)
 			removed++
 		}
 	}
 	if removed > 0 {
-		_ = s.saveLocked()
+		_ = s.saveStateLocked()
 	}
 	return removed
 }
@@ -308,14 +395,14 @@ func (s *Store) CleanChannelInfos(beforeUpdatedAt time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	removed := 0
-	for k, v := range s.data.ChannelInfos {
+	for k, v := range s.channelInfos {
 		if v.UpdatedAt.Before(beforeUpdatedAt) && v.IsShow && v.IsPullEPG {
-			delete(s.data.ChannelInfos, k)
+			delete(s.channelInfos, k)
 			removed++
 		}
 	}
 	if removed > 0 {
-		_ = s.saveLocked()
+		_ = s.saveStateLocked()
 	}
 	return removed
 }

@@ -93,6 +93,14 @@ func (c *Client) FetchChannelProg() {
 	updatedChannels := 0
 	totalPrograms := 0
 
+	defer func() {
+		if updatedChannels > 0 {
+			if err := store.Default().SaveAll(); err != nil {
+				global.LOG.Error("批量落盘 EPG 状态失败", "err", err)
+			}
+		}
+	}()
+
 	for _, ch := range channelInfoList {
 		if (!ch.LastFetchTime.IsZero() && now.Sub(ch.LastFetchTime) < 4*time.Hour) || !ch.IsPullEPG || !ch.IsShow {
 			continue
@@ -143,8 +151,7 @@ func (c *Client) FetchChannelProg() {
 			details.CommName = ch.CommName
 			des = append(des, details)
 		}
-		store.Default().ReplaceEPG(ch.CommName, des)
-		store.Default().UpdateChannelInfoFetchTime(ch.CommName, time.Now())
+		store.Default().ReplaceEPGBatch(ch.CommName, des, time.Now())
 		updatedChannels++
 		totalPrograms += len(des)
 		time.Sleep(300 * time.Millisecond)
